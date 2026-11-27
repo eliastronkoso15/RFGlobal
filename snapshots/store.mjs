@@ -15,6 +15,7 @@
 import fs   from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { PRICE_CAPS, zoneOf, fareDest, fareOrigin } from '../config/zones.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -124,45 +125,45 @@ function snapshotFilename(scheduleType, ts) {
 // ── Public API ────────────────────────────────────────────────────────────────
 
 /**
- * Global price ceilings — dropped at save time so EVERY caller (collect.mjs
- * runner, server endpoints, scheduled jobs, GitHub Actions workflows)
- * inherits the cap. Single source of truth.
+ * Price ceilings — dropped at save time so EVERY caller (collect.mjs runner, server
+ * endpoints, scheduled jobs, GitHub Actions workflows, the public repo) inherits the cap.
  *
- * Determined by `meta.tripType`:
- *   • one_way:  ≤ €100   (covers UK / W-EU economy headroom)
- *   • weekend:  ≤ €200   (= €100 each leg of the RT)
- *   • holiday:  ≤ €200   (symmetric with weekend — both are round-trips)
+ * The cap depends on the route's zone (config/zones.mjs, 2026-11-27): whatever the
+ * collector, a fare to Europe & nearby gets the cheap-fare cap and a fare to anywhere
+ * else the long-haul cap:
+ *   • europe: one_way ≤ €100, weekend / holiday (round trips) ≤ €200 — GBP £90 / £180;
+ *     a landing may override these (landing.priceCeilings, carried in meta: EVN runs
+ *     €150 / €350 — 2-4k-km routes make the intra-EU bar unrealistically strict there);
+ *   • far:    one_way ≤ €500, round trips ≤ €1000 — GBP £425 / £850 (same as the
+ *     long-haul feed). The landing override does not apply to far fares.
  *
- * Fares with missing / NaN price pass through (downstream merge handles
- * them). Only fares we KNOW exceed the ceiling are dropped.
- *
- * Rationale + history in project docs → "Cheap-first by backend
- * cap + count pagination".
+ * Fares with missing / NaN price pass through (downstream merge handles them). Only
+ * fares we KNOW exceed their cap are dropped. Rationale + history in project docs →
+ * "Cheap-first by backend cap" and "Зоны маршрутов".
  */
-// Keyed by currency since the stn (London) landing collects in GBP. Caps are
-// compared against the fare's raw numeric price, so each currency needs its
-// own set — GBP values ≈ the EUR caps at current FX. Missing/unknown currency
-// falls back to EUR, preserving pre-2026-09 behavior for every caller that
-// doesn't set meta.currency.
-const PRICE_CEILINGS = {
-  EUR: { one_way: 100, weekend: 200, holiday: 200 },
-  GBP: { one_way: 90,  weekend: 180, holiday: 180 },
-};
+function capFor(meta, zone) {
+  const currency = PRICE_CAPS[zone][meta?.currency] ? meta.currency : 'EUR';
+  const byCurrency = PRICE_CAPS[zone][currency];
+  if (zone === 'europe' && Number.isFinite(meta?.priceCeilings?.[meta?.tripType])) return meta.priceCeilings[meta.tripType];
+  return byCurrency[meta?.tripType];
+}
 
 function applyPriceCeiling(meta, fares) {
-  const byCurrency = PRICE_CEILINGS[meta?.currency] ?? PRICE_CEILINGS.EUR;
-  // Per-landing override (landing.priceCeilings, carried in meta): EVN runs
-  // €150/€250 — 2-4k-km routes make the intra-EU €100 bar unrealistically
-  // strict there (owner decision 2026-09-28; Aegean EVN network min is €141).
-  const ceil = meta?.priceCeilings?.[meta?.tripType] ?? byCurrency[meta?.tripType];
-  if (!Number.isFinite(ceil)) return fares;   // unknown tripType — leave as-is
+  if (!Number.isFinite(capFor(meta, 'europe'))) return fares;   // unknown tripType — leave as-is
+  const origin = meta?.originIata ?? String(meta?.landingId ?? '').toUpperCase();
+  const dropped = { europe: 0, far: 0 };
   const kept = fares.filter((f) => {
     const p = Number(f?.price);
-    return !Number.isFinite(p) || p <= ceil;
+    if (!Number.isFinite(p)) return true;
+    const zone = zoneOf(fareOrigin(f, origin), fareDest(f));
+    if (p <= capFor(meta, zone)) return true;
+    dropped[zone]++;
+    return false;
   });
-  const dropped = fares.length - kept.length;
-  if (dropped > 0) {
-    console.log(`[store] price-cap (€${ceil}/${meta.tripType}) dropped ${dropped} fares (kept ${kept.length})`);
+  for (const zone of ['europe', 'far']) {
+    if (dropped[zone] > 0) {
+      console.log(`[store] price-cap ${zone} (${capFor(meta, zone)}/${meta.tripType}) dropped ${dropped[zone]} fares (kept ${kept.length})`);
+    }
   }
   return kept;
 }

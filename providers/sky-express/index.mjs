@@ -38,6 +38,7 @@ import { BaseProvider }     from '../base.mjs';
 import { PROVIDER_CONFIGS } from '../../config/providers.mjs';
 import { addCalendarPoint } from '../../lib/calendar-dump.mjs';
 import { airportInfo }      from '../../airports.mjs';
+import { legCap } from '../../config/zones.mjs';
 
 const SEARCH_PAGE = 'https://flights.skyexpress.gr/en/search';
 const USER_AGENT  = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
@@ -301,7 +302,7 @@ class SkyExpressProvider extends BaseProvider {
         for (const [date, price] of byMonth.get(month.key)?.outbound ?? []) {
           if (!best || price < best.price) best = { date, price };
         }
-        if (!best || best.price > 300) continue;
+        if (!best || best.price > legCap(landing.homeAirportIata, dest, 300)) continue;
         fares.push(this._normalizeFare(landing, base, dest, {
           dateOut:  best.date,
           dateIn:   null,
@@ -322,15 +323,16 @@ class SkyExpressProvider extends BaseProvider {
     const MAX_LEG = 250;
     const pairs = [];
     for (const [dest, byMonth] of grid) {
+      const maxLeg = legCap(landing.homeAirportIata, dest, MAX_LEG);   // far routes: far one-way cap (config/zones.mjs)
       for (const month of months) {
         if (month.returnsOnly) continue;
         const returns = SkyExpressProvider._returnsFrom(byMonth, months, month.key);
         for (const [outDate, outPrice] of byMonth.get(month.key)?.outbound ?? []) {
-          if (outPrice > MAX_LEG || new Date(`${outDate}T00:00:00Z`).getUTCDay() !== 5) continue;
+          if (outPrice > maxLeg || new Date(`${outDate}T00:00:00Z`).getUTCDay() !== 5) continue;
           for (const nights of [2, 3]) {
             const retDate = addDays(outDate, nights);
             const retPrice = returns.get(retDate);
-            if (!retPrice || retPrice > MAX_LEG) continue;
+            if (!retPrice || retPrice > maxLeg) continue;
             pairs.push(this._normalizeFare(landing, base, dest, {
               dateOut:       outDate,
               dateIn:        retDate,
@@ -356,16 +358,17 @@ class SkyExpressProvider extends BaseProvider {
     const MAX_LEG = 300;
     const pairs = [];
     for (const [dest, byMonth] of grid) {
+      const maxLeg = legCap(landing.homeAirportIata, dest, MAX_LEG);   // far routes: far one-way cap (config/zones.mjs)
       for (const month of months) {
         if (month.returnsOnly) continue;
         const returns = SkyExpressProvider._returnsFrom(byMonth, months, month.key);
         let best = null;
         for (const [outDate, outPrice] of byMonth.get(month.key)?.outbound ?? []) {
-          if (outPrice > MAX_LEG) continue;
+          if (outPrice > maxLeg) continue;
           for (let nights = 5; nights <= 15; nights++) {
             const retDate = addDays(outDate, nights);
             const retPrice = returns.get(retDate);
-            if (!retPrice || retPrice > MAX_LEG) continue;
+            if (!retPrice || retPrice > maxLeg) continue;
             const total = outPrice + retPrice;
             if (!best || total < best.total) best = { outDate, retDate, nights, outPrice, retPrice, total };
           }

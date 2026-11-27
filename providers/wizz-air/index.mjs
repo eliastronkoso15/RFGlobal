@@ -27,6 +27,7 @@ import { BaseProvider } from '../base.mjs';
 import { PROVIDER_CONFIGS } from '../../config/providers.mjs';
 import { AIRPORTS } from '../../airports.mjs';
 import { addCalendarPoint } from '../../lib/calendar-dump.mjs';
+import { legCap } from '../../config/zones.mjs';
 
 const WZ_BASE = 'https://www.wizzair.com';
 
@@ -679,7 +680,8 @@ class WizzAirProvider extends BaseProvider {
               const monStr = mon.toISOString().substring(0, 10);
               const monReturn = returnPrices.get(monStr);
 
-              const MAX_LEG_EUR = 200; // skip if either leg > €200
+              // skip if either leg > €200 (far routes: the far one-way cap, config/zones.mjs)
+              const MAX_LEG_EUR = legCap(origin, dest.iata, 200);
 
               if (sunReturn && outFare.price <= MAX_LEG_EUR && sunReturn.price <= MAX_LEG_EUR) {
                 pairs.push({
@@ -834,7 +836,7 @@ class WizzAirProvider extends BaseProvider {
 
             // Find cheapest pair: any outbound day, return 5–15 days later
             let bestPair = null;
-            const MAX_LEG = 300;
+            const MAX_LEG = legCap(origin, dest.iata, 300);   // far routes: far one-way cap (config/zones.mjs)
 
             for (const [outDate, outFare] of outbound) {
               if (outFare.price > MAX_LEG) continue;

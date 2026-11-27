@@ -36,6 +36,7 @@
 import { BaseProvider }    from '../base.mjs';
 import { PROVIDER_CONFIGS } from '../../config/providers.mjs';
 import { addCalendarPoint } from '../../lib/calendar-dump.mjs';
+import { legCap } from '../../config/zones.mjs';
 
 const FARE_VIEW_URL = 'https://bookings.flyone.eu/FareView';
 const API_URL       = 'https://api2.flyone.eu/api/search/get-route-fare';
@@ -450,6 +451,7 @@ class FlyOneProvider extends BaseProvider {
       // 3. Build Fri–Sun/Mon pairs
       const MAX_LEG = 250;
       for (const [dest, outPoints] of outboundByDest) {
+        const maxLeg = legCap(origin, dest, MAX_LEG);   // far routes: far one-way cap (config/zones.mjs)
         if (!DESTINATIONS_EVN[dest]) continue;
         const retPoints = returnByDest.get(dest) ?? [];
         if (retPoints.length === 0) continue;
@@ -458,14 +460,14 @@ class FlyOneProvider extends BaseProvider {
 
         for (const out of outPoints) {
           if (dayOfWeek(out.depDate) !== 5) continue; // Fridays only
-          if (out.price > MAX_LEG) continue;
+          if (out.price > maxLeg) continue;
 
           for (const nights of [2, 3]) { // Sun (2) or Mon (3)
             const retDate = new Date(out.depDate);
             retDate.setUTCDate(retDate.getUTCDate() + nights);
             const retStr = retDate.toISOString().substring(0, 10);
             const retPrice = retMap.get(retStr);
-            if (!retPrice || retPrice > MAX_LEG) continue;
+            if (!retPrice || retPrice > maxLeg) continue;
 
             const total = out.price + retPrice;
             pairs.push(this._normalize(
@@ -535,6 +537,7 @@ class FlyOneProvider extends BaseProvider {
       // Build pairs: best total price for any 5–15 night combination per destination
       const MAX_LEG = 350;
       for (const [dest, outPoints] of outboundByDest) {
+        const maxLeg = legCap(origin, dest, MAX_LEG);   // far routes: far one-way cap (config/zones.mjs)
         if (!DESTINATIONS_EVN[dest]) continue;
         const retPoints = returnByDest.get(dest) ?? [];
         if (retPoints.length === 0) continue;
@@ -543,7 +546,7 @@ class FlyOneProvider extends BaseProvider {
 
         let best = null;
         for (const out of outPoints) {
-          if (out.price > MAX_LEG) continue;
+          if (out.price > maxLeg) continue;
           const outDate = new Date(out.depDate);
 
           for (let nights = 5; nights <= 15; nights++) {
@@ -551,7 +554,7 @@ class FlyOneProvider extends BaseProvider {
             retDate.setUTCDate(retDate.getUTCDate() + nights);
             const retStr = retDate.toISOString().substring(0, 10);
             const retPrice = retMap.get(retStr);
-            if (!retPrice || retPrice > MAX_LEG) continue;
+            if (!retPrice || retPrice > maxLeg) continue;
 
             const total = out.price + retPrice;
             if (!best || total < best.total) {

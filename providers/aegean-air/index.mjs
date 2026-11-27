@@ -37,6 +37,7 @@
 import { BaseProvider } from '../base.mjs';
 import { PROVIDER_CONFIGS } from '../../config/providers.mjs';
 import { addCalendarPoint } from '../../lib/calendar-dump.mjs';
+import { legCap } from '../../config/zones.mjs';
 
 const BASE_URL     = 'https://en.aegeanair.com';
 const CALENDAR_URL = `${BASE_URL}/flight-deals/low-fare-calendar/`;
@@ -87,6 +88,15 @@ const DESTINATIONS = {
     SOF: { city: 'Sofia',        country: 'BG' },
     BEG: { city: 'Belgrade',     country: 'RS' },
     PRG: { city: 'Prague',       country: 'CZ' },
+    // ── Far zone (config/zones.mjs → Far for Less), sold via Athens — added 2026-11-27
+    // after a probe of Aegean's own calendar (Feb 2027 priced: EVN €82, TBS €87,
+    // CAI €66, AMM €77, BEY €71, DXB €153 one-way). `via` marks a connection (1 stop).
+    EVN: { city: 'Yerevan',      country: 'AM', via: 'ATH' },
+    TBS: { city: 'Tbilisi',      country: 'GE', via: 'ATH' },
+    CAI: { city: 'Cairo',        country: 'EG', via: 'ATH' },
+    AMM: { city: 'Amman',        country: 'JO', via: 'ATH' },
+    BEY: { city: 'Beirut',       country: 'LB', via: 'ATH' },
+    DXB: { city: 'Dubai',        country: 'AE', via: 'ATH' },
   },
 
   // ── ATH (Athens) ───────────────────────────────────────────────────────────
@@ -172,6 +182,16 @@ const DESTINATIONS = {
     AMM: { city: 'Amman',        country: 'JO' },
     CAI: { city: 'Cairo',        country: 'EG' },
     DXB: { city: 'Dubai',        country: 'AE' },
+    // Added 2026-11-27 (probe of Aegean's calendar, Feb 2027 priced): EVN €69, TBS €60,
+    // RUH €95, JED €116, RAK €57, TUN €77 one-way. All far zone (config/zones.mjs).
+    // Not sold from ATH that month: GYD, KWI, DOH, MCT, AUH, CMN, BOM, ALA, TAS;
+    // DEL / BAH / SSH / HRG only ~€470–550 one-way.
+    EVN: { city: 'Yerevan',      country: 'AM' },
+    TBS: { city: 'Tbilisi',      country: 'GE' },
+    RUH: { city: 'Riyadh',       country: 'SA' },
+    JED: { city: 'Jeddah',       country: 'SA' },
+    RAK: { city: 'Marrakech',    country: 'MA' },
+    TUN: { city: 'Tunis',        country: 'TN' },
   },
 
   // ── EVN (Yerevan) ─────────────────────────────────────────────────────────
@@ -566,6 +586,8 @@ class AegeanAirProvider extends BaseProvider {
       destinationIata:    extras.dest,
       destinationName:    destMap[extras.dest]?.city    ?? extras.dest,
       destinationCountry: destMap[extras.dest]?.country ?? '',
+      // A connection we know of (SKG → … via ATH); unknown otherwise (null, not "direct").
+      transfers:          destMap[extras.dest]?.via ? 1 : null,
       ...extras.fields,
     };
   }
@@ -590,7 +612,7 @@ class AegeanAirProvider extends BaseProvider {
         for (const p of cell.outbound.values()) {
           if (!best || p.price < best.price) best = p;
         }
-        if (!best || best.price > 300) continue;
+        if (!best || best.price > legCap(landing.homeAirportIata, dest, 300)) continue;
 
         fares.push(this._normalizeFare(
           { origin, collectedAt, snapshotId, landingCode: landing.landingSlug },
@@ -625,6 +647,7 @@ class AegeanAirProvider extends BaseProvider {
     const MAX_LEG = 250;
 
     for (const [dest, byMonth] of cells) {
+      const maxLeg = legCap(landing.homeAirportIata, dest, MAX_LEG);   // far routes: far one-way cap (config/zones.mjs)
       for (const month of months) {
         const cell = byMonth.get(month.key);
         if (!cell) continue;
@@ -633,7 +656,7 @@ class AegeanAirProvider extends BaseProvider {
         const returnPrices = AegeanAirProvider._returnPrices(byMonth, allMonths, month.key);
 
         for (const [outDate, outFare] of cell.outbound) {
-          if (outFare.price > MAX_LEG) continue;
+          if (outFare.price > maxLeg) continue;
           const day = new Date(outDate).getUTCDay();
           if (day !== 5) continue; // Fridays only
 
@@ -642,7 +665,7 @@ class AegeanAirProvider extends BaseProvider {
             ret.setUTCDate(ret.getUTCDate() + nights);
             const retStr = ret.toISOString().substring(0, 10);
             const retFare = returnPrices.get(retStr);
-            if (!retFare || retFare.price > MAX_LEG) continue;
+            if (!retFare || retFare.price > maxLeg) continue;
 
             const total = outFare.price + retFare.price;
             pairs.push(this._normalizeFare(
@@ -683,6 +706,7 @@ class AegeanAirProvider extends BaseProvider {
     const MAX_LEG = 300;
 
     for (const [dest, byMonth] of cells) {
+      const maxLeg = legCap(landing.homeAirportIata, dest, MAX_LEG);   // far routes: far one-way cap (config/zones.mjs)
       for (const month of months) {
         const cell = byMonth.get(month.key);
         if (!cell) continue;
@@ -691,14 +715,14 @@ class AegeanAirProvider extends BaseProvider {
 
         let best = null;
         for (const [outDate, outFare] of cell.outbound) {
-          if (outFare.price > MAX_LEG) continue;
+          if (outFare.price > maxLeg) continue;
           const outObj = new Date(outDate);
           for (let nights = 5; nights <= 15; nights++) {
             const ret = new Date(outObj);
             ret.setUTCDate(ret.getUTCDate() + nights);
             const retStr = ret.toISOString().substring(0, 10);
             const retFare = returnPrices.get(retStr);
-            if (!retFare || retFare.price > MAX_LEG) continue;
+            if (!retFare || retFare.price > maxLeg) continue;
             const total = outFare.price + retFare.price;
             if (!best || total < best.total) {
               best = {
